@@ -1,0 +1,1433 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kırmızı gül</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  body.imlec-gizli { cursor: none; }
+
+  #yazi {
+    position: fixed; left: 0; right: 0; text-align: center;
+    color: rgba(255, 245, 247, 0.92);
+    font-family: "Segoe UI Light", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    font-weight: 300; letter-spacing: 0.14em;
+    opacity: 0; transition: opacity 1.8s ease;
+    pointer-events: none; user-select: none; padding: 0 6vw;
+    text-wrap: balance;
+    text-shadow: 0 0 24px rgba(220, 30, 65, 0.4);
+  }
+  #yazi.gorunur { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="sahne"></canvas>
+<div id="yazi"></div>
+
+<script>
+const AYARLAR = {
+  anaGulYaprak: 52,
+  yanGulYaprak: 40,
+  parilti: 78,
+  kalpParcacik: 72,
+  yildizSayisi: 44,
+  sapSuresi: 1.65,
+  acilmaSuresi: 3.8,
+  salinim: 1
+};
+
+const PALETLER = {
+  kirmizi: ['#0d0003', '#3b020d', '#8f071f', '#d91636', '#ff6e86'],
+  pembe:   ['#14010b', '#52092b', '#b82565', '#f25797', '#ffc4dc'],
+  beyaz:   ['#101417', '#3c454d', '#9aa4ab', '#e4eaed', '#ffffff'],
+  sari:    ['#170900', '#5e2b02', '#c46d06', '#f7b31e', '#fff0a6'],
+  mavi:    ['#02061a', '#0c1f5c', '#204bc4', '#528fff', '#c7e0ff'],
+  mor:     ['#0d011c', '#32085c', '#741fc2', '#b054ff', '#ebccff']
+};
+
+const parametreler = new URLSearchParams(location.search);
+const kayitModu = parametreler.has('kayit');
+const renkSecimi = (parametreler.get('renk') || 'kirmizi').toLowerCase();
+const RENK = PALETLER[renkSecimi] || PALETLER.kirmizi;
+const YESIL = ['#061609', '#102e15', '#1e4f25', '#39783e', '#5ca35e'];
+
+const yazi = (parametreler.get('text') || '').slice(0, 80);
+const yaziKutusu = document.getElementById('yazi');
+yaziKutusu.textContent = yazi;
+
+const tuval = document.getElementById('sahne');
+const ctx = tuval.getContext('2d');
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
+let W = 0, H = 0, olcek = 1, merkezX = 0, merkezY = 0;
+
+const sinirla = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const yumusak = x => 1 - Math.pow(1 - x, 3);
+const akici = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const ilerleme = (t, bas, sure) => sinirla((t - bas) / sure);
+
+let tohum = 19;
+const rastgele = () => (tohum = (tohum * 16807) % 2147483647) / 2147483647;
+
+function renkAyristir(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+const RENK_RGB = RENK.map(renkAyristir);
+
+function rgbKaristir(a, b, k, alfa = 1) {
+  const t = sinirla(k);
+  const r = Math.round(a[0] + (b[0] - a[0]) * t);
+  const g = Math.round(a[1] + (b[1] - a[1]) * t);
+  const m = Math.round(a[2] + (b[2] - a[2]) * t);
+  return alfa >= 0.999 ? `rgb(${r},${g},${m})` : `rgba(${r},${g},${m},${alfa.toFixed(3)})`;
+}
+
+function paletRenk(konum, parlaklik = 0, alfa = 1) {
+  const p = sinirla(konum + parlaklik) * (RENK_RGB.length - 1);
+  const i = Math.min(RENK_RGB.length - 2, Math.floor(p));
+  return rgbKaristir(RENK_RGB[i], RENK_RGB[i + 1], p - i, alfa);
+}
+
+function tuvalYap(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+function isikYap(rgb, boyut, guc) {
+  const c = tuvalYap(boyut, boyut);
+  const g = c.getContext('2d');
+  const r = boyut / 2;
+  const grad = g.createRadialGradient(r, r, 0, r, r, r);
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const a = i === 0 ? guc : guc * Math.exp(-t * t * 4.5) * (1 - t);
+    grad.addColorStop(t, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(4)})`);
+  }
+  g.fillStyle = grad;
+  g.fillRect(0, 0, boyut, boyut);
+  return c;
+}
+
+const haleIsigi = isikYap([
+  Math.round((RENK_RGB[1][0] + RENK_RGB[2][0]) * 0.5),
+  Math.round((RENK_RGB[1][1] + RENK_RGB[2][1]) * 0.5),
+  Math.round((RENK_RGB[1][2] + RENK_RGB[2][2]) * 0.5)
+], 256, 0.88);
+
+const kalpIsigi = isikYap(RENK_RGB[3], 128, 0.78);
+const altinIsik = isikYap([255, 215, 175], 64, 0.82);
+const kucukIsik = isikYap([
+  Math.round(RENK_RGB[4][0] * 0.7 + 76),
+  Math.round(RENK_RGB[4][1] * 0.7 + 76),
+  Math.round(RENK_RGB[4][2] * 0.7 + 76)
+], 64, 0.68);
+
+const BUKET = [
+  {
+    taban: [-2, 58], kontrol: [[-6, 35], [-21, 19]], bas: [-25, 1],
+    yaricap: 15.2, yaprak: AYARLAR.yanGulYaprak, gecikme: 0.85,
+    egimEk: -0.08, bakisAcisi: 0.66, acilisMax: 0.92, faz: 1.7, nabiz: 0
+  },
+  {
+    taban: [2, 58], kontrol: [[7, 38], [23, 24]], bas: [25, 8],
+    yaricap: 13.4, yaprak: AYARLAR.yanGulYaprak - 6, gecikme: 1.25,
+    egimEk: 0.08, bakisAcisi: 0.60, acilisMax: 0.76, faz: 3.1, nabiz: 0
+  },
+  {
+    taban: [0, 58], kontrol: [[2, 27], [-3, -1]], bas: [0, -22],
+    yaricap: 22.0, yaprak: AYARLAR.anaGulYaprak, gecikme: 0,
+    egimEk: 0.02, bakisAcisi: 0.70, acilisMax: 1.0, faz: 0, nabiz: 0
+  }
+];
+
+const SAP_YAPRAKLARI = [
+  [2, 0.25, -2.42, 16.5, 5],
+  [2, 0.44, -0.68, 15.0, 5],
+  [2, 0.63, -2.50, 11.5, 3],
+  [0, 0.42, -2.62, 12.0, 3],
+  [0, 0.66, -0.58, 9.5, 3],
+  [1, 0.47, -0.48, 12.0, 3],
+  [1, 0.68, -2.56, 9.0, 3]
+];
+
+const DIKENLER = [
+  [2, 0.16, 1, 1.3], [2, 0.34, -1, 1.25], [2, 0.53, 1, 1.1], [2, 0.73, -1, 0.95], [2, 0.85, 1, 0.8],
+  [0, 0.24, -1, 1.05], [0, 0.53, 1, 0.95], [0, 0.78, -1, 0.8],
+  [1, 0.28, 1, 1.05], [1, 0.58, -1, 0.9], [1, 0.80, 1, 0.75]
+];
+
+// Gece göğündeki zarif mikro yıldızlar
+const geceYildizlari = Array.from({ length: AYARLAR.yildizSayisi }, () => ({
+  x: rastgele(),
+  y: rastgele() * 0.68,
+  boy: 0.45 + rastgele() * 1.05,
+  hiz: 0.8 + rastgele() * 1.8,
+  faz: rastgele() * Math.PI * 2
+}));
+
+function yaprakcikYoluOlustur(DisSayisi = 12) {
+  const yol = new Path2D();
+  const damar = new Path2D();
+  const adim = 72;
+  const ust = [], alt = [];
+  for (let i = 0; i <= adim; i++) {
+    const t = i / adim;
+    const zarf = Math.pow(Math.sin(Math.PI * Math.pow(t, 0.78)), 0.82) * 0.34;
+    const disFaz = (t * DisSayisi) % 1;
+    const dis = (t > 0.08 && t < 0.96) ? (1 - 0.11 * (1 - Math.pow(disFaz, 0.55))) : 1;
+    const en = zarf * dis;
+    const kavis = -0.03 * Math.sin(Math.PI * t);
+    ust.push([t, kavis - en]);
+    alt.push([t, kavis + en * 0.96]);
+  }
+  yol.moveTo(0, 0);
+  ust.forEach(p => yol.lineTo(p[0], p[1]));
+  for (let i = alt.length - 1; i >= 0; i--) yol.lineTo(alt[i][0], alt[i][1]);
+  yol.closePath();
+
+  damar.moveTo(0, 0);
+  damar.quadraticCurveTo(0.5, -0.03, 0.96, 0);
+  for (let k = 1; k <= 5; k++) {
+    const t = k * 0.155;
+    const y = -0.03 * Math.sin(Math.PI * t);
+    const uz = Math.sin(Math.PI * Math.pow(t, 0.78)) * 0.24;
+    damar.moveTo(t, y);
+    damar.quadraticCurveTo(t + 0.06, y - uz * 0.45, t + 0.13, y - uz * 0.92);
+    damar.moveTo(t, y);
+    damar.quadraticCurveTo(t + 0.06, y + uz * 0.45, t + 0.13, y + uz * 0.88);
+  }
+  return { yol, damar };
+}
+
+const gulYaprakcigi = yaprakcikYoluOlustur(12);
+let yaprakBoyasi, arkaPlanBoyasi;
+
+function gulOlustur(tanim) {
+  const n = tanim.yaprak;
+  const yapraklar = [];
+  const altinAci = 2.39996323;
+  for (let i = 0; i < n; i++) {
+    const u = i / Math.max(1, n - 1);
+    yapraklar.push({
+      sira: i,
+      u,
+      aci: i * altinAci + (rastgele() - 0.5) * 0.16,
+      uzunlukPayi: 0.94 + rastgele() * 0.12,
+      genislikPayi: 0.94 + rastgele() * 0.13,
+      kivrimPayi: 0.85 + rastgele() * 0.32,
+      dalgaFazi: rastgele() * Math.PI * 2,
+      tonKayma: (rastgele() - 0.5) * 0.08,
+      acilisKayma: (rastgele() - 0.5) * 0.06,
+      // Seçili dış yapraklarda ışıltılı çiy damlası
+      ciyVar: u > 0.58 && rastgele() < 0.16,
+      ciyS: 0.32 + rastgele() * 0.36,
+      ciyV: 0.72 + rastgele() * 0.18,
+      ciyFaz: rastgele() * Math.PI * 2
+    });
+  }
+  const canaklar = [];
+  for (let i = 0; i < 5; i++) {
+    canaklar.push({
+      aci: i * (Math.PI * 2 / 5) + 0.35 + (rastgele() - 0.5) * 0.2,
+      boy: 0.72 + rastgele() * 0.16,
+      kivrim: 0.85 + rastgele() * 0.3
+    });
+  }
+  tanim.canaklar = canaklar;
+  tanim.ciyNoktalari = [];
+  return yapraklar;
+}
+BUKET.forEach(c => c.yapraklar = gulOlustur(c));
+
+const isiklar = [];
+for (let i = 0; i < AYARLAR.parilti; i++) {
+  isiklar.push({ x: 0, y: 0, hiz: 0, omur: 0, yas: 1, boy: 1, faz: 0, kayma: 0 });
+}
+function isikDogur(p, dagit) {
+  const c = BUKET[Math.floor(rastgele() * BUKET.length)];
+  const a = rastgele() * Math.PI * 2;
+  const d = c.yaricap * (0.3 + rastgele() * 1.15);
+  p.x = c.bas[0] + Math.cos(a) * d;
+  p.y = c.bas[1] + Math.sin(a) * d;
+  p.hiz = 1.1 + rastgele() * 2.4;
+  p.omur = 3.2 + rastgele() * 4.2;
+  p.yas = dagit ? rastgele() * p.omur : 0;
+  p.boy = 0.38 + rastgele() * 0.88;
+  p.faz = rastgele() * 10;
+  p.kayma = (rastgele() - 0.5) * 1.4;
+}
+
+// --- SÜRPRİZ SİSTEMLERİ (Zaman damgası tabanlı, kare hızından bağımsız) ---
+
+let sonCizimZamani = 0;
+
+// 1. Dökülen zarif 3B kavisli kadife gül yaprakları
+const dokulenYapraklar = [];
+let sonrakiOtomatikYaprak = 6.2;
+
+function dokulenYaprakEkle(c, dogumZamani, yayilim = false) {
+  const aci = yayilim ? (Math.random() * Math.PI * 1.4 - Math.PI * 0.7) : ((Math.random() - 0.5) * 1.8);
+  const basX = c.x + Math.sin(aci) * c.yaricap * (0.55 + Math.random() * 0.38);
+  const basY = (c.y - c.yaricap * 0.18) + Math.cos(aci) * c.yaricap * 0.32;
+  dokulenYapraklar.push({
+    basX,
+    basY,
+    kaymaX: Math.sin(aci) * (yayilim ? 3.4 : 1.4) + (Math.random() - 0.5) * 1.8,
+    dususHiz: 6.4 + Math.random() * 2.6,
+    salinimGenlik: 3.6 + Math.random() * 2.6,
+    salinimHiz: 1.85 + Math.random() * 0.85,
+    boy: c.yaricap * (0.095 + Math.random() * 0.042),
+    faz: Math.random() * Math.PI * 2,
+    taklaFaz: Math.random() * Math.PI * 2,
+    taklaHiz: 1.7 + Math.random() * 1.3,
+    dogum: dogumZamani,
+    omur: 7.5 + Math.random() * 2.5,
+    ton: (Math.random() - 0.5) * 0.08
+  });
+}
+
+// 2. Güllerin kalbinden yükselip buketin üzerinde ışıklı kalp (♥) ören ateşböcekleri
+const kalpAtesbocekleri = [];
+let otomatikKalpTetiklendi = false;
+
+function kalpNoktasi(phi) {
+  const s = Math.sin(phi);
+  const hx = s * s * s;
+  const hy = -(0.8125 * Math.cos(phi) - 0.3125 * Math.cos(2 * phi) - 0.125 * Math.cos(3 * phi) - 0.0625 * Math.cos(4 * phi));
+  return [hx, hy];
+}
+
+function kalpSurpriziBaslat(kaynakCicek, dogumZamani) {
+  kalpAtesbocekleri.length = 0;
+  const ana = BUKET[2];
+  const merkezKalpX = ana.x * 0.4;
+  const merkezKalpY = -56.0;
+  const olcekKalp = 7.6;
+
+  for (let i = 0; i < AYARLAR.kalpParcacik; i++) {
+    const kaynak = kaynakCicek || BUKET[i % BUKET.length];
+    const phi = (i / AYARLAR.kalpParcacik) * Math.PI * 2;
+    const [hx, hy] = kalpNoktasi(phi);
+    const dagilim = (Math.random() - 0.5) * 0.28;
+    kalpAtesbocekleri.push({
+      phi,
+      basX: kaynak.x + (Math.random() - 0.5) * kaynak.yaricap * 0.65,
+      basY: kaynak.y - kaynak.yaricap * 0.22 + (Math.random() - 0.5) * 2.5,
+      hedefX: merkezKalpX + hx * olcekKalp + dagilim,
+      hedefY: merkezKalpY + hy * olcekKalp + dagilim,
+      kacisVx: hx * (3.8 + Math.random() * 4.2) + (Math.random() - 0.5) * 1.8,
+      kacisVy: -3.2 - Math.random() * 4.0,
+      dogum: dogumZamani + (i / AYARLAR.kalpParcacik) * 0.38,
+      boy: 0.44 + Math.random() * 0.44,
+      altinMi: i % 3 === 0,
+      faz: Math.random() * Math.PI * 2
+    });
+  }
+}
+
+// 3. Kayan yıldız
+let kayanYildiz = null;
+let sonrakiKayanYildiz = 5.3;
+
+function kayanYildizBaslat(dogumZamani) {
+  const soldanSaga = Math.random() < 0.65;
+  kayanYildiz = {
+    x: soldanSaga ? 0.12 + Math.random() * 0.25 : 0.65 + Math.random() * 0.22,
+    y: 0.07 + Math.random() * 0.15,
+    dx: (soldanSaga ? 1 : -1) * (0.26 + Math.random() * 0.14),
+    dy: 0.10 + Math.random() * 0.08,
+    dogum: dogumZamani,
+    omur: 1.15
+  };
+}
+
+// 4. İmleç rüzgarı ve yıldız tozu izi
+let ruzgarHedef = 0, ruzgar = 0, sonImlecX = null;
+const imlecIzleri = [];
+
+// 5. Web Audio kristal arp / müzik kutusu tınısı (yalnızca kullanıcı gül'e dokunduğunda)
+let sesCtx = null;
+let akorSayaci = 0;
+const AKORLAR = [
+  [523.25, 659.25, 783.99, 1046.50],
+  [440.00, 523.25, 659.25, 987.77],
+  [349.23, 440.00, 523.25, 880.00],
+  [392.00, 493.88, 587.33, 783.99]
+];
+
+function kristalTiniCal() {
+  try {
+    const AudioSinif = window.AudioContext || window.webkitAudioContext;
+    if (!AudioSinif) return;
+    if (!sesCtx) sesCtx = new AudioSinif();
+    if (sesCtx.state === 'suspended') sesCtx.resume();
+
+    const notalar = AKORLAR[akorSayaci++ % AKORLAR.length];
+    const simdi = sesCtx.currentTime;
+    notalar.forEach((frekans, idx) => {
+      const t0 = simdi + idx * 0.075;
+      const osc = sesCtx.createOscillator();
+      const ust = sesCtx.createOscillator();
+      const kazanc = sesCtx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(frekans, t0);
+      ust.type = 'triangle';
+      ust.frequency.setValueAtTime(frekans * 2, t0);
+
+      const ustKazanc = sesCtx.createGain();
+      ustKazanc.gain.setValueAtTime(0.12, t0);
+
+      kazanc.gain.setValueAtTime(0.0001, t0);
+      kazanc.gain.linearRampToValueAtTime(0.036, t0 + 0.025);
+      kazanc.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.75);
+
+      osc.connect(kazanc);
+      ust.connect(ustKazanc);
+      ustKazanc.connect(kazanc);
+      kazanc.connect(sesCtx.destination);
+
+      osc.start(t0);
+      ust.start(t0);
+      osc.stop(t0 + 1.8);
+      ust.stop(t0 + 1.8);
+    });
+  } catch (_) {}
+}
+
+function boyutla() {
+  W = window.innerWidth; H = window.innerHeight;
+  tuval.width = Math.round(W * DPR); tuval.height = Math.round(H * DPR);
+  const yaziPayi = yazi ? 0.12 : 0;
+
+  olcek = Math.min(W * 0.9 / 88, H * (0.88 - yaziPayi) / 126);
+  merkezX = W / 2;
+  merkezY = H * (0.5 - yaziPayi / 2) + 2.5 * olcek;
+  yaziKutusu.style.top = (merkezY + 58 * olcek + Math.max(22, olcek * 3.2)) + 'px';
+  yaziKutusu.style.fontSize = Math.max(20, Math.min(olcek * 3.4, W * 0.045, 52)) + 'px';
+
+  yaprakBoyasi = ctx.createLinearGradient(0, -0.36, 0, 0.36);
+  yaprakBoyasi.addColorStop(0, YESIL[3]);
+  yaprakBoyasi.addColorStop(0.48, YESIL[2]);
+  yaprakBoyasi.addColorStop(1, YESIL[1]);
+
+  const rg = ctx.createRadialGradient(
+    merkezX * DPR, (merkezY - 12 * olcek) * DPR, 0,
+    merkezX * DPR, (merkezY - 12 * olcek) * DPR, Math.max(W, H) * DPR * 0.65
+  );
+  rg.addColorStop(0, rgbKaristir([0, 0, 0], RENK_RGB[1], 0.24));
+  rg.addColorStop(0.55, rgbKaristir([0, 0, 0], RENK_RGB[0], 0.35));
+  rg.addColorStop(1, '#000000');
+  arkaPlanBoyasi = rg;
+}
+window.addEventListener('resize', boyutla);
+
+const ekranX = x => (merkezX + x * olcek) * DPR;
+const ekranY = y => (merkezY + y * olcek) * DPR;
+const dunyaX = px => (px - merkezX) / olcek;
+const dunyaY = py => (py - merkezY) / olcek;
+
+const NOKTA = 52;
+const sapNoktalari = BUKET.map(() => Array.from({ length: NOKTA + 1 }, () => [0, 0]));
+
+function sapHesapla(c, ci, zaman, sallan) {
+  const kay = (Math.sin(zaman * 0.85 + c.faz) * 1.55 + ruzgar * (1.8 - ci * 0.15)) * sallan * AYARLAR.salinim;
+  const kayY = Math.cos(zaman * 0.68 + c.faz) * 0.38 * sallan * AYARLAR.salinim;
+  const [x0, y0] = c.taban, [x1, y1] = c.kontrol[0], [x2, y2] = c.kontrol[1];
+  const x3 = c.bas[0] + kay, y3 = c.bas[1] + kayY;
+  const k1 = x1 + kay * 0.2, k2 = x2 + kay * 0.65;
+  const n = sapNoktalari[ci];
+  for (let i = 0; i <= NOKTA; i++) {
+    const t = i / NOKTA, u = 1 - t;
+    n[i][0] = u * u * u * x0 + 3 * u * u * t * k1 + 3 * u * t * t * k2 + t * t * t * x3;
+    n[i][1] = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+  }
+  c.x = x3; c.y = y3;
+  const dx = n[NOKTA][0] - n[NOKTA - 1][0];
+  const dy = n[NOKTA][1] - n[NOKTA - 1][1];
+  c.sapEgim = Math.atan2(dx, -dy);
+  c.donme = kay * 0.018;
+}
+
+function sapCiz(ci, uzama) {
+  const n = sapNoktalari[ci], son = Math.floor(uzama * NOKTA);
+  if (son < 1) return;
+  ctx.lineCap = 'round';
+  for (let i = 1; i <= son; i++) {
+    const oran = i / NOKTA;
+    const altSolma = Math.min(1, i / 6);
+    ctx.globalAlpha = 0.25 + 0.75 * altSolma;
+    ctx.strokeStyle = oran > 0.78 ? YESIL[2] : YESIL[1];
+    ctx.lineWidth = (1.55 - 0.55 * oran) * olcek * DPR;
+    ctx.beginPath();
+    ctx.moveTo(ekranX(n[i - 1][0]), ekranY(n[i - 1][1]));
+    ctx.lineTo(ekranX(n[i][0]), ekranY(n[i][1]));
+    ctx.stroke();
+  }
+  if (son >= 3) {
+    ctx.beginPath();
+    for (let i = 3; i <= son; i++) {
+      const px = ekranX(n[i][0] - 0.24), py = ekranY(n[i][1]);
+      if (i === 3) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = YESIL[4];
+    ctx.globalAlpha = 0.32;
+    ctx.lineWidth = 0.28 * olcek * DPR;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function dikenCiz(tanim, zaman) {
+  const [ci, konum, yon, boy] = tanim;
+  const c = BUKET[ci];
+  const sapBoy = akici(ilerleme(zaman, c.gecikme * 0.4, AYARLAR.sapSuresi));
+  if (sapBoy < konum + 0.04) return;
+  const p = yumusak(sinirla((sapBoy - konum) / 0.14));
+  const idx = Math.min(NOKTA - 1, Math.max(1, Math.round(konum * NOKTA)));
+  const n = sapNoktalari[ci];
+  const tx = n[idx + 1][0] - n[idx - 1][0];
+  const ty = n[idx + 1][1] - n[idx - 1][1];
+  const len = Math.hypot(tx, ty) || 1;
+  const ux = tx / len, uy = ty / len;
+  const nx = -uy * yon, ny = ux * yon;
+
+  const px = ekranX(n[idx][0]), py = ekranY(n[idx][1]);
+  const s = boy * olcek * DPR * p;
+
+  ctx.beginPath();
+  ctx.moveTo(px + ux * s * 0.55, py + uy * s * 0.55);
+  ctx.quadraticCurveTo(
+    px + nx * s * 0.85 + ux * s * 0.1,
+    py + ny * s * 0.85 + uy * s * 0.1,
+    px + nx * s * 1.35 - ux * s * 0.55,
+    py + ny * s * 1.35 - uy * s * 0.55
+  );
+  ctx.quadraticCurveTo(
+    px + nx * s * 0.45 - ux * s * 0.45,
+    py + ny * s * 0.45 - uy * s * 0.45,
+    px - ux * s * 0.65,
+    py - uy * s * 0.65
+  );
+  ctx.closePath();
+  ctx.fillStyle = YESIL[2];
+  ctx.fill();
+}
+
+function tekYaprakcikCiz(x, y, aci, olcekS, ayna) {
+  const cos = Math.cos(aci) * olcekS, sin = Math.sin(aci) * olcekS;
+  ctx.setTransform(cos, sin, -sin * ayna, cos * ayna, x, y);
+  ctx.fillStyle = yaprakBoyasi;
+  ctx.fill(gulYaprakcigi.yol);
+  ctx.strokeStyle = 'rgba(155, 220, 148, 0.22)';
+  ctx.lineWidth = 0.015;
+  ctx.stroke(gulYaprakcigi.yol);
+  ctx.save();
+  ctx.clip(gulYaprakcigi.yol);
+  ctx.strokeStyle = 'rgba(165, 230, 155, 0.2)';
+  ctx.lineWidth = 0.011;
+  ctx.stroke(gulYaprakcigi.damar);
+  ctx.restore();
+}
+
+function yaprakCiz(tanim, zaman) {
+  const [ci, konum, aci, boyut, adet] = tanim;
+  const c = BUKET[ci];
+  const p = yumusak(ilerleme(zaman, 0.85 + c.gecikme * 0.6 + konum * 0.85, 1.15));
+  if (p <= 0) return;
+
+  const n = sapNoktalari[ci][Math.round(konum * NOKTA)];
+  const kokX = ekranX(n[0]), kokY = ekranY(n[1]);
+  const ayna = aci < -1.57 ? -1 : 1;
+  const a = aci + (1 - p) * (ayna < 0 ? 0.95 : -0.95);
+  const tamBoy = boyut * olcek * DPR * p;
+  const dx = Math.cos(a), dy = Math.sin(a);
+  const nx = -dy * ayna, ny = dx * ayna;
+
+  const eksenUz = adet === 5 ? 0.58 : 0.44;
+  const eksenNokta = t => {
+    const kavis = Math.sin(t * Math.PI * 0.85) * 0.045 * tamBoy;
+    return [
+      kokX + dx * tamBoy * t + nx * kavis,
+      kokY + dy * tamBoy * t + ny * kavis
+    ];
+  };
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.beginPath();
+  ctx.moveTo(kokX, kokY);
+  const ortaP = eksenNokta(eksenUz * 0.5);
+  const ucP = eksenNokta(eksenUz);
+  ctx.quadraticCurveTo(ortaP[0], ortaP[1], ucP[0], ucP[1]);
+  ctx.strokeStyle = YESIL[2];
+  ctx.lineWidth = Math.max(1, 0.13 * olcek * DPR * p);
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  if (adet === 5) {
+    const [k1x, k1y] = eksenNokta(0.20);
+    tekYaprakcikCiz(k1x, k1y, a - 1.12, tamBoy * 0.30, 1);
+    tekYaprakcikCiz(k1x, k1y, a + 1.12, tamBoy * 0.30, -1);
+  }
+
+  const oranYan = adet === 5 ? 0.39 : 0.24;
+  const boyYan = adet === 5 ? 0.39 : 0.43;
+  const [k2x, k2y] = eksenNokta(oranYan);
+  tekYaprakcikCiz(k2x, k2y, a - 0.98, tamBoy * boyYan, 1);
+  tekYaprakcikCiz(k2x, k2y, a + 0.98, tamBoy * boyYan, -1);
+
+  const boyUc = adet === 5 ? 0.50 : 0.56;
+  tekYaprakcikCiz(ucP[0], ucP[1], a + 0.04 * ayna, tamBoy * boyUc, ayna);
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+const NV = 14;
+const NS = 22;
+const GRID_BOY = (NV + 1) * (NS + 1);
+
+const omurgaR = new Float32Array(NV + 1);
+const omurgaY = new Float32Array(NV + 1);
+const omurgaG = new Float32Array(NV + 1);
+
+function parcaHavuzuOlustur(kapasite) {
+  const liste = [];
+  for (let i = 0; i < kapasite; i++) {
+    liste.push({
+      sx: new Float32Array(GRID_BOY),
+      sy: new Float32Array(GRID_BOY),
+      uz: new Float32Array(GRID_BOY),
+      th: new Float32Array(GRID_BOY),
+      u: 0,
+      alfa: 1,
+      isik: 0,
+      tonKayma: 0,
+      kokX: 0, kokY: 0,
+      ucX: 0, ucY: 0
+    });
+  }
+  return liste;
+}
+const parcaHavuzu = parcaHavuzuOlustur(160);
+
+function ucgenEkle(x0, y0, x1, y1, x2, y2) {
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.closePath();
+}
+
+function bolgeYuzeyCiz(sx, sy, vBas, vBit, sFiltre, pozitifMi) {
+  let sayac = 0;
+  ctx.beginPath();
+  for (let iv = vBas; iv < vBit; iv++) {
+    const satir0 = iv * (NS + 1);
+    const satir1 = (iv + 1) * (NS + 1);
+    for (let is = 0; is < NS; is++) {
+      if (sFiltre !== 0) {
+        if (!sFiltre(satir0 + is, satir0 + is + 1, satir1 + is + 1, satir1 + is)) continue;
+      }
+      const i00 = satir0 + is, i10 = satir0 + is + 1;
+      const i01 = satir1 + is, i11 = satir1 + is + 1;
+
+      const x00 = sx[i00], y00 = sy[i00];
+      const x10 = sx[i10], y10 = sy[i10];
+      const x01 = sx[i01], y01 = sy[i01];
+      const x11 = sx[i11], y11 = sy[i11];
+
+      const alan1 = (x10 - x00) * (y11 - y00) - (y10 - y00) * (x11 - x00);
+      if (pozitifMi ? alan1 > 0.01 : alan1 < -0.01) {
+        ucgenEkle(x00, y00, x10, y10, x11, y11);
+        sayac++;
+      }
+      const alan2 = (x11 - x00) * (y01 - y00) - (y11 - y00) * (x01 - x00);
+      if (pozitifMi ? alan2 > 0.01 : alan2 < -0.01) {
+        ucgenEkle(x00, y00, x11, y11, x01, y01);
+        sayac++;
+      }
+    }
+  }
+  return sayac;
+}
+
+function parcaBoya(parca, sFiltre, R, nabizIsik) {
+  const { sx, sy, uz, u, isik, tonKayma, kokX, kokY, ucX, ucY } = parca;
+  ctx.globalAlpha = parca.alfa;
+
+  const ekstraKalp = (1 - u) * nabizIsik * 0.14;
+  const icGrad = ctx.createLinearGradient(kokX, kokY, ucX, ucY);
+  const icParlak = isik * 0.13 + tonKayma + (1 - u) * 0.04 + ekstraKalp;
+  icGrad.addColorStop(0, paletRenk(0.01, tonKayma * 0.3));
+  icGrad.addColorStop(0.48, paletRenk(0.18 + u * 0.05, icParlak * 0.5));
+  icGrad.addColorStop(0.76, paletRenk(0.42 + u * 0.08, icParlak * 0.85));
+  icGrad.addColorStop(0.92, paletRenk(0.70 + u * 0.06, icParlak + 0.02));
+  icGrad.addColorStop(1, paletRenk(0.90, icParlak + 0.06));
+
+  const disGrad = ctx.createLinearGradient(kokX, kokY, ucX, ucY);
+  const disParlak = isik * 0.15 + tonKayma + ekstraKalp * 0.6;
+  disGrad.addColorStop(0, paletRenk(0.03, tonKayma * 0.3));
+  disGrad.addColorStop(0.45, paletRenk(0.32 + u * 0.08, disParlak * 0.85));
+  disGrad.addColorStop(0.82, paletRenk(0.62 + u * 0.08, disParlak + 0.03));
+  disGrad.addColorStop(1, paletRenk(0.86, disParlak + 0.07));
+
+  const dudakGrad = ctx.createLinearGradient(kokX, kokY, ucX, ucY);
+  dudakGrad.addColorStop(0, paletRenk(0.38, icParlak * 0.8));
+  dudakGrad.addColorStop(0.74, paletRenk(0.68, icParlak + 0.04));
+  dudakGrad.addColorStop(0.93, paletRenk(0.85, icParlak + 0.06));
+  dudakGrad.addColorStop(1, paletRenk(0.95, icParlak + 0.08));
+
+  const dudakSinir = Math.round(NV * 0.72);
+  const ortaS = NS >> 1;
+  const zKemer = uz[dudakSinir * (NS + 1) + ortaS];
+  const zUc = uz[NV * (NS + 1) + ortaS];
+  const dudakOnde = zUc >= zKemer;
+
+  const dudakCiz = () => {
+    if (bolgeYuzeyCiz(sx, sy, dudakSinir, NV, sFiltre, true) > 0) {
+      ctx.fillStyle = dudakGrad;
+      ctx.fill();
+    }
+    if (bolgeYuzeyCiz(sx, sy, dudakSinir, NV, sFiltre, false) > 0) {
+      ctx.fillStyle = disGrad;
+      ctx.fill();
+    }
+  };
+
+  const govdeCiz = () => {
+    if (bolgeYuzeyCiz(sx, sy, 0, dudakSinir, sFiltre, true) > 0) {
+      ctx.fillStyle = icGrad;
+      ctx.fill();
+    }
+    if (bolgeYuzeyCiz(sx, sy, 0, dudakSinir, sFiltre, false) > 0) {
+      ctx.fillStyle = disGrad;
+      ctx.fill();
+    }
+  };
+
+  if (!dudakOnde) {
+    dudakCiz();
+    govdeCiz();
+  } else {
+    govdeCiz();
+    dudakCiz();
+  }
+
+  const ustSatir = NV * (NS + 1);
+  const kenar = [];
+  ctx.beginPath();
+  const yayBosalt = () => {
+    if (kenar.length < 2) { kenar.length = 0; return; }
+    ctx.moveTo(kenar[0][0], kenar[0][1]);
+    for (let k = 1; k < kenar.length - 1; k++) {
+      const mx = (kenar[k][0] + kenar[k + 1][0]) * 0.5;
+      const my = (kenar[k][1] + kenar[k + 1][1]) * 0.5;
+      ctx.quadraticCurveTo(kenar[k][0], kenar[k][1], mx, my);
+    }
+    const sonP = kenar[kenar.length - 1];
+    ctx.lineTo(sonP[0], sonP[1]);
+    kenar.length = 0;
+  };
+  for (let is = 0; is <= NS; is++) {
+    const idx = ustSatir + is;
+    if (sFiltre !== 0 && !sFiltre(idx, idx, idx, idx)) {
+      yayBosalt();
+      continue;
+    }
+    kenar.push([sx[idx], sy[idx]]);
+  }
+  yayBosalt();
+  ctx.strokeStyle = paletRenk(0.97, 0.04, 0.24 + (1 - u) * 0.18 + nabizIsik * 0.15);
+  ctx.lineWidth = Math.max(0.75, R * 0.015);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+}
+
+function ciyDamlasiCiz(x, y, r, parilti) {
+  ctx.save();
+  ctx.globalAlpha = 0.85 * parilti;
+  // Alt kırılma gölgesi
+  ctx.fillStyle = 'rgba(15, 0, 4, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.15, y + r * 0.28, r * 1.05, r * 0.78, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Kristal damla gövdesi
+  const dg = ctx.createRadialGradient(x - r * 0.28, y - r * 0.28, r * 0.05, x, y, r);
+  dg.addColorStop(0, 'rgba(255, 250, 252, 0.95)');
+  dg.addColorStop(0.42, paletRenk(0.88, 0.06, 0.55));
+  dg.addColorStop(1, paletRenk(0.32, 0, 0.75));
+  ctx.fillStyle = dg;
+  ctx.beginPath();
+  ctx.ellipse(x, y, r, r * 0.82, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Yıldız parıltısı
+  const yildizGuc = Math.max(0, parilti - 0.35) * 1.4;
+  if (yildizGuc > 0.05) {
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.75 * yildizGuc).toFixed(3)})`;
+    ctx.lineWidth = Math.max(0.6, r * 0.28);
+    const kol = r * (1.3 + 0.8 * yildizGuc);
+    ctx.beginPath();
+    ctx.moveTo(x - kol, y - r * 0.2); ctx.lineTo(x + kol, y - r * 0.2);
+    ctx.moveTo(x - r * 0.2, y - kol); ctx.lineTo(x - r * 0.2, y + kol);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function tablaVeCanakCiz(c, cx, cy, R, egim, cosB, sinB, tomurcukBoy, genelAcilma) {
+  const cosL = Math.cos(egim), sinL = Math.sin(egim);
+  const ekranNokta = (lx, ly, lz) => {
+    const uy = ly * cosB - lz * sinB;
+    return [
+      cx + (lx * cosL + uy * sinL) * R,
+      cy + (lx * sinL - uy * cosL) * R
+    ];
+  };
+
+  const canakSirali = c.canaklar.map(cn => {
+    const a = cn.aci + c.donme * 0.8;
+    return { cn, a, z: Math.cos(a) };
+  }).sort((a, b) => a.z - b.z);
+
+  const canakTekCiz = (item) => {
+    const { cn, a } = item;
+    const acilma = yumusak(sinirla(genelAcilma * 1.35));
+    const boy = cn.boy * (0.45 + 0.55 * tomurcukBoy);
+
+    const adim = 7;
+    const sol = [], sag = [];
+    let r = 0.14 * tomurcukBoy, y = -0.08 * tomurcukBoy;
+    const dl = boy / adim;
+    for (let i = 0; i <= adim; i++) {
+      const t = i / adim;
+      const kapaliG = 0.55 - 0.95 * t;
+      const acikG = 1.25 + 0.95 * t * cn.kivrim;
+      const gama = kapaliG + (acikG - kapaliG) * acilma;
+      const en = 0.13 * Math.pow(1 - t, 0.72) * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.82 + 0.18)), 0.55) * tomurcukBoy;
+      const dTheta = en / Math.max(0.08, r);
+
+      sol.push(ekranNokta(r * Math.sin(a - dTheta), y, r * Math.cos(a - dTheta)));
+      sag.push(ekranNokta(r * Math.sin(a + dTheta), y, r * Math.cos(a + dTheta)));
+
+      r += Math.sin(gama) * dl;
+      y += Math.cos(gama) * dl;
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(sol[0][0], sol[0][1]);
+    for (let i = 1; i <= adim; i++) ctx.lineTo(sol[i][0], sol[i][1]);
+    for (let i = adim; i >= 0; i--) ctx.lineTo(sag[i][0], sag[i][1]);
+    ctx.closePath();
+
+    const g = ctx.createLinearGradient(sol[0][0], sol[0][1], sol[adim][0], sol[adim][1]);
+    g.addColorStop(0, YESIL[1]);
+    g.addColorStop(0.55, YESIL[2]);
+    g.addColorStop(1, YESIL[3]);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(130, 200, 125, 0.25)';
+    ctx.lineWidth = Math.max(0.6, R * 0.012);
+    ctx.stroke();
+  };
+
+  canakSirali.filter(x => x.z < 0).forEach(canakTekCiz);
+
+  const tBoy = 0.30 * (0.4 + 0.6 * tomurcukBoy);
+  const tEn = 0.19 * (0.45 + 0.55 * tomurcukBoy);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(egim);
+  ctx.beginPath();
+  ctx.moveTo(-tEn * 0.38 * R, tBoy * R);
+  ctx.bezierCurveTo(-tEn * 1.15 * R, tBoy * 0.55 * R, -tEn * 1.1 * R, -tBoy * 0.1 * R, -tEn * 0.85 * R, -tBoy * 0.22 * R);
+  ctx.lineTo(tEn * 0.85 * R, -tBoy * 0.22 * R);
+  ctx.bezierCurveTo(tEn * 1.1 * R, -tBoy * 0.1 * R, tEn * 1.15 * R, tBoy * 0.55 * R, tEn * 0.38 * R, tBoy * R);
+  ctx.closePath();
+  const tablaGrad = ctx.createLinearGradient(-tEn * R, 0, tEn * R, 0);
+  tablaGrad.addColorStop(0, YESIL[1]);
+  tablaGrad.addColorStop(0.38, YESIL[3]);
+  tablaGrad.addColorStop(1, YESIL[0]);
+  ctx.fillStyle = tablaGrad;
+  ctx.fill();
+  ctx.restore();
+
+  return () => canakSirali.filter(x => x.z >= 0).forEach(canakTekCiz);
+}
+
+const cizimSirasi = [];
+
+function cicekCiz(c, zaman, dt) {
+  const bas = AYARLAR.sapSuresi * 0.82 + c.gecikme;
+  const genel = ilerleme(zaman, bas, AYARLAR.acilmaSuresi);
+  if (genel <= 0) return;
+
+  c.nabiz = Math.max(0, c.nabiz - dt * 1.35);
+  const nabizYay = Math.sin(c.nabiz * Math.PI);
+
+  const tomurcukBoy = yumusak(ilerleme(genel, 0, 0.32));
+  const R = c.yaricap * (1 + nabizYay * 0.045) * olcek * DPR;
+  const cx = ekranX(c.x), cy = ekranY(c.y);
+  const egim = (c.sapEgim || 0) * 0.78 + c.egimEk + c.donme;
+  const cosL = Math.cos(egim), sinL = Math.sin(egim);
+
+  const bakis = c.bakisAcisi + Math.sin(zaman * 0.7 + c.faz) * 0.025;
+  const cosB = Math.cos(bakis), sinB = Math.sin(bakis);
+
+  const merkezKayY = -0.35 * cosB * R;
+  const hMerkezX = cx - merkezKayY * sinL;
+  const hMerkezY = cy + merkezKayY * cosL;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = (0.42 + nabizYay * 0.25) * yumusak(genel);
+  const h = R * (2.35 + nabizYay * 0.35);
+  ctx.drawImage(haleIsigi, hMerkezX - h, hMerkezY - h, h * 2, h * 2);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = Math.min(1, genel * 4.5);
+
+  const onCanaklariCiz = tablaVeCanakCiz(c, cx, cy, R, egim, cosB, sinB, tomurcukBoy, genel);
+
+  const yapraklar = c.yapraklar;
+  cizimSirasi.length = 0;
+  c.ciyNoktalari.length = 0;
+
+  for (let i = 0; i < yapraklar.length; i++) {
+    const p = yapraklar[i];
+    const u = p.u;
+
+    const acilisBas = sinirla(0.14 + (1 - u) * 0.48 + p.acilisKayma, 0.05, 0.72);
+    const k = ilerleme(genel, acilisBas, 0.38);
+    const openE = akici(k) * c.acilisMax;
+    const aciklik = openE * (0.04 + 0.96 * Math.pow(u, 1.38));
+
+    const parca = parcaHavuzu[i];
+    parca.u = u;
+    parca.alfa = Math.min(1, tomurcukBoy * 2.8);
+    parca.tonKayma = p.tonKayma;
+
+    const thetaMerkez = p.aci + (1 - openE) * 0.38 * (1 - u * 0.25) + c.donme * 1.2;
+
+    const L = (0.54 + 0.54 * Math.pow(u, 0.74)) * p.uzunlukPayi * tomurcukBoy;
+    let r = (0.018 + 0.175 * Math.pow(u, 1.15)) * tomurcukBoy;
+    let y = (0.09 * (1 - u) - 0.045 * u * u) * tomurcukBoy;
+    const dl = L / NV;
+
+    for (let iv = 0; iv <= NV; iv++) {
+      const v = iv / NV;
+      omurgaR[iv] = r;
+      omurgaY[iv] = y;
+      const gamaTomurcuk = (0.82 + 0.20 * u) - (1.48 - 0.14 * u) * v + 0.12 * v * v;
+      const dudak = v > 0.58 ? Math.pow((v - 0.58) / 0.42, 1.85) * 1.24 * p.kivrimPayi : 0;
+      const gamaAcik = (1.16 + 0.16 * u) - (0.94 - 0.48 * u) * Math.sin(Math.PI * Math.min(1, v * 0.92)) + dudak;
+      const g = gamaTomurcuk + (gamaAcik - gamaTomurcuk) * aciklik;
+      omurgaG[iv] = g;
+      r += Math.sin(g) * dl;
+      y += Math.cos(g) * dl;
+    }
+
+    const yariAci = (1.06 - 0.28 * Math.pow(u, 0.75)) * p.genislikPayi;
+    const sx = parca.sx, sy = parca.sy, uz = parca.uz, th = parca.th;
+
+    let minCos = 1, maxCos = -1;
+    let zTopArka = 0, nArka = 0, zTopOn = 0, nOn = 0;
+
+    for (let iv = 0; iv <= NV; iv++) {
+      const eta = iv / NV;
+      const enOlcek = 0.22 + 0.78 * Math.sin(Math.PI * 0.5 * Math.pow(eta, 0.60));
+      const satir = iv * (NS + 1);
+
+      for (let is = 0; is <= NS; is++) {
+        const s = (is / NS) * 2 - 1;
+        const s2 = s * s;
+
+        const siluetV = sinirla(eta * (1 - 0.34 * s2 - 0.13 * s2 * s2 + 0.055 * Math.exp(-(s2) / 0.07)), 0, 1);
+        const vf = siluetV * NV;
+        const i0 = Math.min(NV - 1, Math.floor(vf));
+        const kf = vf - i0;
+
+        let noktaR = omurgaR[i0] + (omurgaR[i0 + 1] - omurgaR[i0]) * kf;
+        let noktaY = omurgaY[i0] + (omurgaY[i0 + 1] - omurgaY[i0]) * kf;
+        const noktaG = omurgaG[i0] + (omurgaG[i0 + 1] - omurgaG[i0]) * kf;
+
+        const kasik = 0.065 * L * (1 - s2) * Math.sin(Math.PI * siluetV);
+        const omuzKivrim = siluetV > 0.62
+          ? Math.pow((siluetV - 0.62) / 0.38, 1.7) * aciklik * L * 0.16 * (4 * s2 * (1 - 0.55 * s2))
+          : 0;
+        const dalga = Math.sin(s * 2.6 + p.dalgaFazi) * 0.014 * L * siluetV * aciklik;
+
+        const drDis = kasik + omuzKivrim + dalga;
+        noktaR += Math.cos(noktaG) * drDis;
+        noktaY -= Math.sin(noktaG) * drDis;
+
+        const theta = thetaMerkez + s * yariAci * enOlcek;
+        const sinT = Math.sin(theta), cosT = Math.cos(theta);
+
+        if (cosT < minCos) minCos = cosT;
+        if (cosT > maxCos) maxCos = cosT;
+
+        const lx = noktaR * sinT;
+        const ly = noktaY;
+        const lz = noktaR * cosT;
+
+        const uy = ly * cosB - lz * sinB;
+        const zKam = ly * sinB + lz * cosB;
+
+        const idx = satir + is;
+        sx[idx] = cx + (lx * cosL + uy * sinL) * R;
+        sy[idx] = cy + (lx * sinL - uy * cosL) * R;
+        uz[idx] = zKam;
+        th[idx] = cosT;
+
+        if (iv >= 3 && iv <= 10) {
+          if (cosT <= 0) { zTopArka += zKam; nArka++; }
+          else { zTopOn += zKam; nOn++; }
+        }
+      }
+    }
+
+    // Görünür dış yapraklar üzerindeki çiy damlalarının ekran konumu
+    if (p.ciyVar && openE > 0.55 && Math.cos(thetaMerkez) > 0.22) {
+      const civ = Math.round(p.ciyV * NV);
+      const cis = Math.round(p.ciyS * NS);
+      const cIdx = civ * (NS + 1) + cis;
+      c.ciyNoktalari.push({
+        x: sx[cIdx],
+        y: sy[cIdx],
+        r: Math.max(1.3, R * 0.032),
+        guc: sinirla((openE - 0.55) / 0.35) * (0.55 + 0.45 * Math.sin(zaman * 2.4 + p.ciyFaz))
+      });
+    }
+
+    const ortaS = NS >> 1;
+    parca.kokX = sx[ortaS];
+    parca.kokY = sy[ortaS];
+    parca.ucX = sx[NV * (NS + 1) + ortaS];
+    parca.ucY = sy[NV * (NS + 1) + ortaS];
+    parca.isik = -0.35 * Math.sin(thetaMerkez) + 0.45 * Math.cos(thetaMerkez) + 0.2;
+
+    if (minCos < -0.02 && maxCos > 0.02) {
+      cizimSirasi.push({
+        parca,
+        yarim: -1,
+        siraAnahtar: -100 - u * 10 + (nArka ? zTopArka / nArka : -1) * 0.25
+      });
+      cizimSirasi.push({
+        parca,
+        yarim: 1,
+        siraAnahtar: 100 + u * 10 + (nOn ? zTopOn / nOn : 1) * 0.25
+      });
+    } else if (maxCos <= 0.02) {
+      cizimSirasi.push({
+        parca,
+        yarim: 0,
+        siraAnahtar: -100 - u * 10 + (nArka ? zTopArka / nArka : -1) * 0.25
+      });
+    } else {
+      cizimSirasi.push({
+        parca,
+        yarim: 0,
+        siraAnahtar: 100 + u * 10 + (nOn ? zTopOn / nOn : 1) * 0.25
+      });
+    }
+  }
+
+  onCanaklariCiz();
+
+  cizimSirasi.sort((a, b) => a.siraAnahtar - b.siraAnahtar);
+
+  for (let i = 0; i < cizimSirasi.length; i++) {
+    const item = cizimSirasi[i];
+    const th = item.parca.th;
+    if (item.yarim === 0) {
+      parcaBoya(item.parca, 0, R, nabizYay);
+    } else if (item.yarim < 0) {
+      parcaBoya(item.parca, (a, b, c1, d) => (th[a] + th[b] + th[c1] + th[d]) <= 0.04, R, nabizYay);
+    } else {
+      parcaBoya(item.parca, (a, b, c1, d) => (th[a] + th[b] + th[c1] + th[d]) > -0.04, R, nabizYay);
+    }
+  }
+
+  // Çiy damlaları
+  for (let i = 0; i < c.ciyNoktalari.length; i++) {
+    const d = c.ciyNoktalari[i];
+    ciyDamlasiCiz(d.x, d.y, d.r, d.guc);
+  }
+
+  // Gülün sarmal kalbindeki sıcak kadife parıltı
+  const kalpY = 0.48 * cosB * R;
+  const kx = cx + kalpY * sinL;
+  const ky = cy - kalpY * cosL;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = (0.22 + nabizYay * 0.36) * yumusak(genel);
+  const m = R * (0.62 + nabizYay * 0.25);
+  ctx.drawImage(kalpIsigi, kx - m, ky - m, m * 2, m * 2);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+}
+
+function geceGoguCiz(zaman, dt) {
+  ctx.fillStyle = arkaPlanBoyasi || '#000';
+  ctx.fillRect(0, 0, tuval.width, tuval.height);
+
+  // Üst gece göğünde hafif titreşen yıldızlar
+  for (let i = 0; i < geceYildizlari.length; i++) {
+    const s = geceYildizlari[i];
+    const par = 0.10 + 0.24 * Math.pow(0.5 + 0.5 * Math.sin(zaman * s.hiz + s.faz), 2);
+    ctx.fillStyle = `rgba(255, 235, 240, ${par.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(s.x * tuval.width, s.y * tuval.height, s.boy * DPR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Kayan yıldız
+  if (zaman > sonrakiKayanYildiz && !kayanYildiz) {
+    kayanYildizBaslat(zaman);
+    sonrakiKayanYildiz = zaman + 11 + Math.random() * 6;
+  }
+  if (kayanYildiz) {
+    const p = (zaman - kayanYildiz.dogum) / kayanYildiz.omur;
+    if (p >= 1) {
+      kayanYildiz = null;
+    } else if (p > 0) {
+      const basX = (kayanYildiz.x + kayanYildiz.dx * p) * tuval.width;
+      const basY = (kayanYildiz.y + kayanYildiz.dy * p) * tuval.height;
+      const kuyruk = 0.11 * Math.sin(p * Math.PI);
+      const kuyX = (kayanYildiz.x + kayanYildiz.dx * (p - kuyruk)) * tuval.width;
+      const kuyY = (kayanYildiz.y + kayanYildiz.dy * (p - kuyruk)) * tuval.height;
+      const alfa = Math.sin(p * Math.PI) * 0.78;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const kg = ctx.createLinearGradient(kuyX, kuyY, basX, basY);
+      kg.addColorStop(0, 'rgba(255, 200, 215, 0)');
+      kg.addColorStop(0.7, paletRenk(0.88, 0.08, alfa * 0.55));
+      kg.addColorStop(1, `rgba(255, 250, 252, ${alfa.toFixed(3)})`);
+      ctx.strokeStyle = kg;
+      ctx.lineWidth = 1.6 * DPR;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(kuyX, kuyY);
+      ctx.lineTo(basX, basY);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+function dokulenYapraklariCiz(zaman, sonAcilma) {
+  if (zaman > sonrakiOtomatikYaprak && zaman > sonAcilma - 0.3 && dokulenYapraklar.length < 16) {
+    const sec = BUKET[Math.floor(Math.random() * BUKET.length)];
+    dokulenYaprakEkle(sec, zaman, false);
+    sonrakiOtomatikYaprak = zaman + 4.4 + Math.random() * 2.4;
+  }
+
+  for (let i = dokulenYapraklar.length - 1; i >= 0; i--) {
+    const p = dokulenYapraklar[i];
+    const t = zaman - p.dogum;
+    if (t < 0) continue;
+    if (t >= p.omur) {
+      dokulenYapraklar.splice(i, 1);
+      continue;
+    }
+
+    // Havada yaprak gibi sarkaç salınımı yapan analitik yörünge
+    const salinimAci = t * p.salinimHiz + p.faz;
+    const x = p.basX + (p.kaymaX + ruzgar * 2.2) * t + p.salinimGenlik * (Math.sin(salinimAci) - Math.sin(p.faz));
+    const y = p.basY + p.dususHiz * t - 0.55 * Math.cos(salinimAci * 2);
+    if (y > 76) {
+      dokulenYapraklar.splice(i, 1);
+      continue;
+    }
+
+    const giris = Math.min(1, t * 3.8);
+    const cikis = sinirla((p.omur - t) / 1.4) * sinirla((73 - y) / 14);
+    const alfa = giris * cikis;
+    if (alfa <= 0.01) continue;
+
+    const px = ekranX(x), py = ekranY(y);
+    const boy = p.boy * olcek * DPR;
+    const egim = Math.cos(salinimAci) * 0.68 + 0.35;
+    const taklaSin = Math.sin(t * p.taklaHiz + p.taklaFaz);
+    const takla = 0.28 + 0.72 * Math.abs(taklaSin);
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(egim);
+    ctx.scale(1, taklaSin >= 0 ? takla : -takla);
+    ctx.globalAlpha = alfa;
+
+    // İnce kavisli kayık/hilal formunda gerçekçi gül taç yaprağı
+    ctx.beginPath();
+    ctx.moveTo(0, boy * 0.78);
+    ctx.bezierCurveTo(-boy * 0.68, boy * 0.42, -boy * 0.84, -boy * 0.36, -boy * 0.22, -boy * 0.78);
+    ctx.quadraticCurveTo(0, -boy * 0.96, boy * 0.22, -boy * 0.78);
+    ctx.bezierCurveTo(boy * 0.84, -boy * 0.36, boy * 0.68, boy * 0.42, 0, boy * 0.78);
+    ctx.closePath();
+
+    const yg = ctx.createLinearGradient(-boy * 0.5, boy * 0.78, boy * 0.4, -boy * 0.92);
+    if (taklaSin >= 0) {
+      yg.addColorStop(0, paletRenk(0.08, p.ton));
+      yg.addColorStop(0.55, paletRenk(0.52, p.ton));
+      yg.addColorStop(1, paletRenk(0.92, p.ton + 0.05));
+    } else {
+      yg.addColorStop(0, paletRenk(0.04, p.ton));
+      yg.addColorStop(0.6, paletRenk(0.34, p.ton));
+      yg.addColorStop(1, paletRenk(0.76, p.ton));
+    }
+    ctx.fillStyle = yg;
+    ctx.fill();
+
+    // Kıvrık iç dudak katmanı
+    ctx.beginPath();
+    ctx.moveTo(-boy * 0.52, -boy * 0.22);
+    ctx.quadraticCurveTo(0, -boy * 0.52, boy * 0.52, -boy * 0.22);
+    ctx.quadraticCurveTo(0, -boy * 0.94, -boy * 0.52, -boy * 0.22);
+    ctx.fillStyle = paletRenk(0.84, p.ton + 0.04, 0.55);
+    ctx.fill();
+
+    ctx.strokeStyle = paletRenk(0.96, 0.04, 0.38);
+    ctx.lineWidth = Math.max(0.55, boy * 0.055);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function kalpAtesbocekleriniCiz(zaman, sonAcilma) {
+  if (!otomatikKalpTetiklendi && zaman > sonAcilma + 0.4) {
+    otomatikKalpTetiklendi = true;
+    kalpSurpriziBaslat(null, zaman);
+  }
+
+  if (!kalpAtesbocekleri.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  const aktifNoktalar = [];
+
+  for (let i = kalpAtesbocekleri.length - 1; i >= 0; i--) {
+    const f = kalpAtesbocekleri[i];
+    const t = zaman - f.dogum;
+    if (t < 0) continue;
+
+    let x, y, alfa, kalpteMi = false;
+    if (t < 1.45) {
+      // Güllerin kalbinden sarmal çizerek kalp formuna yükseliş
+      const k = akici(t / 1.45);
+      const kavis = Math.sin(k * Math.PI) * 5.2 * Math.sin(f.faz);
+      x = f.basX + (f.hedefX - f.basX) * k + kavis;
+      y = f.basY + (f.hedefY - f.basY) * k;
+      alfa = yumusak(Math.min(1, t * 2.0));
+      if (k > 0.82) kalpteMi = true;
+    } else if (t < 5.6) {
+      // Buketin üstünde nefes alan ışıklı kalp takımyıldızı
+      const nefes = 1 + 0.048 * Math.sin((t - 1.45) * 3.2);
+      const merkezXKalp = BUKET[2].x * 0.4 + ruzgar * 0.85;
+      const merkezYKalp = -56.0;
+      x = merkezXKalp + (f.hedefX - BUKET[2].x * 0.4) * nefes + Math.sin(zaman * 2.6 + f.faz) * 0.24;
+      y = merkezYKalp + (f.hedefY + 56.0) * nefes + Math.cos(zaman * 2.3 + f.faz) * 0.24;
+      alfa = 0.78 + 0.22 * Math.sin(zaman * 5.4 + f.faz);
+      kalpteMi = true;
+    } else if (t < 7.5) {
+      // Yıldız tozuna dönüşerek geceye dağılış
+      const d = (t - 5.6) / 1.9;
+      x = f.hedefX + f.kacisVx * d + ruzgar * d * 2;
+      y = f.hedefY + f.kacisVy * d;
+      alfa = (1 - yumusak(d)) * 0.85;
+    } else {
+      kalpAtesbocekleri.splice(i, 1);
+      continue;
+    }
+
+    const sxN = ekranX(x), syN = ekranY(y);
+    if (kalpteMi) aktifNoktalar.push({ phi: f.phi, sx: sxN, sy: syN, alfa });
+
+    ctx.globalAlpha = sinirla(alfa);
+    const s = f.boy * olcek * DPR * 2.15;
+    ctx.drawImage(f.altinMi ? altinIsik : kucukIsik, sxN - s, syN - s, s * 2, s * 2);
+  }
+
+  // Kalp takımyıldızını birleştiren ipeksi ince ışık halesi
+  if (aktifNoktalar.length > 18) {
+    aktifNoktalar.sort((a, b) => a.phi - b.phi);
+    ctx.beginPath();
+    for (let i = 0; i < aktifNoktalar.length; i++) {
+      const n = aktifNoktalar[i];
+      if (i === 0) ctx.moveTo(n.sx, n.sy);
+      else ctx.lineTo(n.sx, n.sy);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = paletRenk(0.88, 0.08, 0.20);
+    ctx.lineWidth = Math.max(0.8, 0.22 * olcek * DPR);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function imlecIzleriniCiz(dt) {
+  if (!imlecIzleri.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = imlecIzleri.length - 1; i >= 0; i--) {
+    const iz = imlecIzleri[i];
+    iz.yas += dt;
+    if (iz.yas >= iz.omur) {
+      imlecIzleri.splice(i, 1);
+      continue;
+    }
+    iz.x += iz.vx * dt;
+    iz.y += iz.vy * dt;
+    const o = 1 - iz.yas / iz.omur;
+    ctx.globalAlpha = o * o * 0.75;
+    const s = iz.boy * olcek * DPR * (0.6 + 0.7 * o);
+    ctx.drawImage(iz.altin ? altinIsik : kucukIsik, ekranX(iz.x) - s, ekranY(iz.y) - s, s * 2, s * 2);
+  }
+  ctx.restore();
+}
+
+function isiklariCiz(zaman, dt) {
+  const gor = ilerleme(zaman, AYARLAR.sapSuresi + AYARLAR.acilmaSuresi * 0.55, 1.5);
+  if (gor <= 0) return;
+  ctx.globalCompositeOperation = 'lighter';
+  for (const p of isiklar) {
+    p.yas += dt;
+    if (p.yas >= p.omur) isikDogur(p, false);
+    p.y -= p.hiz * dt;
+    p.x += (Math.sin(zaman + p.faz) * p.kayma + ruzgar * 0.8) * dt;
+    const o = p.yas / p.omur;
+    ctx.globalAlpha = gor * Math.sin(o * Math.PI) * (0.45 + 0.55 * Math.sin(zaman * 2.8 + p.faz));
+    const s = p.boy * olcek * DPR * 1.55;
+    ctx.drawImage(kucukIsik, ekranX(p.x) - s, ekranY(p.y) - s, s * 2, s * 2);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+}
+
+function ciz(zaman, dt) {
+  sonCizimZamani = zaman;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ruzgar += (ruzgarHedef - ruzgar) * Math.min(1, dt * 3.5);
+  ruzgarHedef *= Math.pow(0.15, dt);
+
+  geceGoguCiz(zaman, dt);
+
+  const sonAcilma = AYARLAR.sapSuresi * 0.82 + 1.25 + AYARLAR.acilmaSuresi;
+  const sallan = yumusak(ilerleme(zaman, sonAcilma - 1.6, 2.6));
+  BUKET.forEach((c, i) => sapHesapla(c, i, zaman, sallan));
+
+  BUKET.forEach((c, i) => sapCiz(i, akici(ilerleme(zaman, c.gecikme * 0.4, AYARLAR.sapSuresi))));
+  DIKENLER.forEach(d => dikenCiz(d, zaman));
+  SAP_YAPRAKLARI.forEach(y => yaprakCiz(y, zaman));
+  BUKET.forEach(c => cicekCiz(c, zaman, dt));
+
+  dokulenYapraklariCiz(zaman, sonAcilma);
+  kalpAtesbocekleriniCiz(zaman, sonAcilma);
+  isiklariCiz(zaman, dt);
+  imlecIzleriniCiz(dt);
+
+  if (yazi && zaman > sonAcilma - 0.8) yaziKutusu.classList.add('gorunur');
+}
+
+let baslangic = 0, sonZaman = 0, sanalZaman = 0;
+function yenidenBaslat() {
+  baslangic = performance.now();
+  sanalZaman = 0;
+  dokulenYapraklar.length = 0;
+  kalpAtesbocekleri.length = 0;
+  otomatikKalpTetiklendi = false;
+  sonrakiOtomatikYaprak = 6.2;
+  sonrakiKayanYildiz = 5.4;
+  kayanYildiz = null;
+  BUKET.forEach(c => { c.nabiz = 0; });
+  isiklar.forEach(p => isikDogur(p, true));
+  yaziKutusu.classList.remove('gorunur');
+}
+
+function dongu(simdi) {
+  const dt = Math.min((simdi - sonZaman) / 1000, 0.05);
+  sonZaman = simdi;
+  ciz((simdi - baslangic) / 1000, dt);
+  requestAnimationFrame(dongu);
+}
+
+// Güle dokunulduğunda sürpriz yaprak dökümü, kalp ateşböcekleri ve kristal tını; boşluğa tıklanınca yeniden başlatma
+window.addEventListener('click', e => {
+  const wx = dunyaX(e.clientX);
+  const wy = dunyaY(e.clientY);
+  const gecen = (performance.now() - baslangic) / 1000;
+
+  let dokunulan = null;
+  if (gecen > 2.2) {
+    for (let i = BUKET.length - 1; i >= 0; i--) {
+      const c = BUKET[i];
+      const mesafe = Math.hypot(wx - c.x, wy - (c.y - c.yaricap * 0.35));
+      if (mesafe <= c.yaricap * 1.25) {
+        dokunulan = c;
+        break;
+      }
+    }
+  }
+
+  if (dokunulan) {
+    const tSimdi = kayitModu ? sanalZaman : (performance.now() - baslangic) / 1000;
+    dokunulan.nabiz = 1;
+    for (let k = 0; k < 5; k++) dokulenYaprakEkle(dokunulan, tSimdi + k * 0.16, true);
+    kalpSurpriziBaslat(dokunulan, tSimdi);
+    kristalTiniCal();
+  } else {
+    yenidenBaslat();
+  }
+});
+
+window.addEventListener('dblclick', tamEkran);
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.key === 'r' || e.key === 'R') yenidenBaslat();
+  if (e.key === 'f' || e.key === 'F') tamEkran();
+});
+function tamEkran() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  else document.exitFullscreen();
+}
+
+let imlecSayac;
+window.addEventListener('mousemove', e => {
+  document.body.classList.remove('imlec-gizli');
+  clearTimeout(imlecSayac);
+  imlecSayac = setTimeout(() => document.body.classList.add('imlec-gizli'), 1500);
+
+  if (sonImlecX !== null) {
+    const fark = (e.clientX - sonImlecX) / Math.max(300, W);
+    ruzgarHedef = sinirla(ruzgarHedef + fark * 5.5, -1.6, 1.6);
+  }
+  sonImlecX = e.clientX;
+
+  if (imlecIzleri.length < 42 && Math.random() < 0.65) {
+    imlecIzleri.push({
+      x: dunyaX(e.clientX) + (Math.random() - 0.5) * 1.2,
+      y: dunyaY(e.clientY) + (Math.random() - 0.5) * 1.2,
+      vx: (Math.random() - 0.5) * 2.2,
+      vy: -1.4 - Math.random() * 2.2,
+      boy: 0.32 + Math.random() * 0.45,
+      yas: 0,
+      omur: 0.7 + Math.random() * 0.55,
+      altin: Math.random() < 0.35
+    });
+  }
+});
+
+boyutla();
+yenidenBaslat();
+if (kayitModu) {
+  window.kareIlerle = s => { sanalZaman += s; ciz(sanalZaman, s); };
+} else {
+  sonZaman = performance.now();
+  requestAnimationFrame(dongu);
+}
+</script>
+</body>
+</html>
